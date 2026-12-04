@@ -1,1 +1,54 @@
-hi
+name: CI-CD .NET to IIS
+on:
+  push:
+    branches: [main]
+
+jobs:
+  ci-build:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore
+        shell: powershell
+        run: dotnet restore
+      - name: Build
+        shell: powershell
+        run: dotnet build -c Release --no-restore
+      - name: Publish
+        shell: powershell
+        run: dotnet publish -c Release -o publish
+      - name: Save build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-build
+          path: publish
+
+  cd-deploy:
+    needs: ci-build
+    runs-on: self-hosted
+    steps:
+      - name: Get build output
+        uses: actions/download-artifact@v4
+        with:
+          name: app-build
+          path: publish
+      - name: Stop app pool
+        shell: powershell
+        run: |
+          Import-Module WebAdministration
+          Stop-WebAppPool -Name MyAppPool
+          Start-Sleep -Seconds 3
+      - name: Deploy files
+        shell: powershell
+        run: |
+          robocopy publish C:\inetpub\MyApp /MIR
+          if ($LASTEXITCODE -ge 8) { exit 1 } else { exit 0 }
+      - name: Start app pool
+        shell: powershell
+        run: Start-WebAppPool -Name MyAppPool
+      - name: Smoke test
+        shell: powershell
+        run: |
+          Start-Sleep -Seconds 5
+          $r = Invoke-WebRequest http://localhost:8080 -UseBasicParsing
+          if ($r.StatusCode -ne 200) { exit 1 }
